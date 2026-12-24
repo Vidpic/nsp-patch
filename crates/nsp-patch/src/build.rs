@@ -1,4 +1,4 @@
-//! Changes + profile of the official update = patch file.
+//! Building patch files.
 //!
 //! The new files go in front of the official romfs image. That moves the image by whole
 //! 8 MB steps, so all of its checksums stay as they are.
@@ -19,28 +19,30 @@ const STEP: u64 = BLOCK * 512;
 /// Start of the file data in the image.
 const DATA: u64 = 0x200;
 
-/// What a patch changes. Paths are relative and use `/`.
+/// The contents of a new patch, for [`Format::create`].
+///
+/// Paths are relative and use `/`, as in `text/hello.txt`.
 #[derive(Clone, Debug, Default)]
 pub struct Changes {
-    /// version of the patch
+    /// Version of the patch.
     pub version: String,
-    /// the game's name, for messages
+    /// Name of the game, for messages.
     pub game: String,
-    /// version of the official update as players know it
+    /// Version of the official update as players know it.
     pub update_name: String,
-    /// internal version of the finished update, such as `15 << 16`; has to be above the
-    /// official one, so that consoles install it
+    /// Internal version of the finished update, such as `15 << 16`. Consoles install it only
+    /// if it is above that of the official update.
     pub meta_version: u32,
-    /// address in memory and new bytes for `main`
+    /// Changes to `main`: address in memory and new bytes.
     pub code: Vec<(u32, Vec<u8>)>,
-    /// new or changed files of the game
+    /// New or changed files of the game.
     pub romfs: BTreeMap<String, Vec<u8>>,
-    /// files to replace in the Control NCA: name, icons
+    /// Files to replace in the Control NCA, which has the name and the icons.
     pub control: BTreeMap<String, Vec<u8>>,
-    /// files to replace in the legal information
+    /// Files to replace in the legal information.
     pub legal: BTreeMap<String, Vec<u8>>,
-    /// files to replace in the manual. If the update stores only differences to the base
-    /// game's manual, this has to be the complete manual.
+    /// Files to replace in the manual. Many updates store only differences to the manual of
+    /// the base game; for those, this has to be the complete manual.
     pub manual: BTreeMap<String, Vec<u8>>,
 }
 
@@ -239,8 +241,11 @@ fn check_code(code: &[(u32, Vec<u8>)]) -> Res<()> {
 }
 
 impl Format {
-    /// Writes a patch file for the update that `profile` describes. Needs neither the update
-    /// nor any keys.
+    /// Writes a patch file for the update that `profile` describes, without that update or
+    /// any keys.
+    ///
+    /// Fails with [`Error::CodeOverlap`] or [`Error::BadPath`] if the changes contradict each
+    /// other. Whether the code changes lie inside of `main` is found when the patch is applied.
     pub fn create(&self, profile: &Profile, changes: &Changes, out: &Path) -> Res<Info> {
         check_code(&changes.code)?;
         check_paths(&changes.romfs)?;

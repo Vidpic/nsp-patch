@@ -1,4 +1,4 @@
-//! Looks for `prod.keys` and the patch file in the usual places.
+//! Finds `prod.keys` and patch files in the usual places.
 use std::path::{Path, PathBuf};
 
 fn beside_exe() -> Option<PathBuf> {
@@ -9,7 +9,8 @@ fn beside_exe() -> Option<PathBuf> {
     Some(exe.parent()?.to_path_buf())
 }
 
-/// `prod.keys` beside the program or where emulators and dumping tools keep it.
+/// The first `prod.keys` found beside the program, in `~/.switch` or in the folders of
+/// Ryujinx, Eden and yuzu.
 pub fn keys() -> Option<PathBuf> {
     let mut places: Vec<PathBuf> = beside_exe().into_iter().collect();
     for (var, dirs) in [
@@ -36,7 +37,7 @@ pub fn keys() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// The file with this extension beside the program, if there is exactly one.
+/// The file with this extension beside the program. `None` if there are several.
 pub fn patch(extension: &str) -> Option<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(beside_exe()?)
         .ok()?

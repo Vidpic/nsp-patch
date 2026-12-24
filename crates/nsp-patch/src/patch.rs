@@ -1,6 +1,4 @@
-//! The patch file: 8 bytes signature, then one gzip stream with the length of the description
-//! (u64, little-endian), the description (JSON, [`Info`]), the new romfs data, its two BKTR
-//! tables and the overlay files in the order of the description.
+//! Reading patch files. [`Format`] describes how they are built.
 use crate::error::*;
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
@@ -9,35 +7,38 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// What a patch says about itself.
+/// The description at the start of a patch file.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Info {
-    /// version of the patch
+    /// Version of the patch.
     pub version: String,
+    /// Name of the game, for messages.
     pub game: String,
-    /// version of the official update as players know it
+    /// Version of the official update as players know it.
     pub update_name: String,
-    /// internal version of the finished update, above the official one
+    /// Internal version of the finished update, above the official one.
     pub meta_version: u32,
-    /// content id of the official Program NCA this patch was made for
+    /// Content id of the official Program NCA this patch was made for, in hex.
     pub program_id: String,
-    /// build id of the `main` the code changes fit
+    /// Build id of the `main` the code changes fit, in hex.
     pub build_id: String,
-    /// address in memory and new bytes, hex
+    /// Code changes: address in memory and new bytes in hex.
     pub code: Vec<(u32, String)>,
-    /// new fs header of the romfs section, hex (offsets and hashes only)
+    /// New fs header of the romfs section in hex. It has offsets and hashes only.
     pub romfs_header: String,
-    /// length of the new romfs data and of the two BKTR tables that follow it
+    /// Length of the new romfs data.
     pub data: usize,
+    /// Length of the BKTR table that maps the romfs, which follows the data.
     pub segs: usize,
+    /// Length of the BKTR table with the encryption counters, which follows `segs`.
     pub subs: usize,
-    /// files to replace, as (part, path, size); part is `control`, `legal` or `manual`
+    /// Replaced files as (part, path, size). The part is `control`, `legal` or `manual`.
     pub overlays: Vec<(String, String, usize)>,
 }
 
 pub(crate) struct Contents<'a> {
     pub info: &'a Info,
-    /// new romfs data + tables, then the overlay files in order
+    /// New romfs data and tables, then the overlay files in order.
     pub blob: Vec<u8>,
 }
 
@@ -47,21 +48,36 @@ fn bad<E>(_: E) -> Error {
 
 pub(crate) type Stream = GzDecoder<std::io::BufReader<std::fs::File>>;
 
-/// How a project marks its patch files.
+/// The kind of patch file a project uses.
+///
+/// Every project picks its own signature, so that a patch cannot end up in the patcher of
+/// another game.
+///
+/// A patch file has the 8 bytes of [`magic`](Format::magic) and one gzip stream with
+///
+/// 1. the length of the description (`u64`, little-endian),
+/// 2. the description, an [`Info`] as JSON,
+/// 3. the new romfs data and its two BKTR tables,
+/// 4. the replaced files of the other parts, in the order of [`Info::overlays`].
 #[derive(Clone, Copy, Debug)]
 pub struct Format {
-    /// the first bytes of the file
+    /// The first bytes of the file.
     pub magic: [u8; 8],
+    /// File extension without the dot, for file dialogs and [`find::patch`](crate::find::patch).
+    /// Opening a patch ignores it.
     pub extension: &'static str,
 }
 
-/// An opened patch file, of which only the description has been read.
+/// An opened patch file.
 pub struct Patch {
+    /// What the patch is for.
     pub info: Info,
     pub(crate) stream: Stream,
 }
 
 impl Format {
+    /// Opens a patch file and reads its description. The changes are read by
+    /// [`Patch::apply`], so damage further back shows up only there.
     pub fn open(&self, path: &Path) -> Res<Patch> {
         let mut f = std::fs::File::open(path).map_err(file(path))?;
         let mut m = [0; 8];

@@ -4,7 +4,7 @@
 
 First release.
 
-- apply a patch to an official update
-- describe an update in a profile and create patches from it
+- create patches from the changes and a profile of the official update
+- apply a patch to the official update
 - verify all checksums of an update
 - Python package `nsp-patch`

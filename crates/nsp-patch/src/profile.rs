@@ -1,5 +1,4 @@
-//! What building a patch needs to know about an update: tables, checksums and the file list.
-//! No game content and no keys, so patches can be built and published from this alone.
+//! Describing and verifying updates.
 use crate::apply::inner_pfs;
 use crate::bktr::*;
 use crate::error::*;
@@ -13,7 +12,10 @@ use std::path::Path;
 
 pub const BLOCK: u64 = 0x4000;
 
-/// Describes an official update: all that building a patch needs besides the changes.
+/// A description of an official update, from which patches are built.
+///
+/// It has tables, checksums and the list of files, but no game content and no keys. A
+/// project makes it once per official update and can keep it in a public repository.
 #[derive(Serialize, Deserialize)]
 pub struct Profile {
     pub(crate) game_id: String,
@@ -124,15 +126,16 @@ fn with_programs<T>(
     f(&Virtual::open(b, u)?)
 }
 
-/// What an update consists of.
+/// The size of an update.
 pub struct Counts {
+    /// Files in the romfs.
     pub files: usize,
-    /// pieces that lay the update over the base game
+    /// Pieces of the mapping that lays the update over the base game.
     pub segments: usize,
 }
 
 impl Profile {
-    /// Reads the update together with the base game it belongs to.
+    /// Reads the tables and checksums of `update`, for which its `base` game is needed.
     pub fn new(base: &Path, update: &Path, keys: &Keys) -> Res<Profile> {
         with_programs(base, update, keys, |v| {
             let upd = v.update;
@@ -178,12 +181,14 @@ impl Profile {
         Ok(())
     }
 
+    /// Reads a profile that [`Profile::save`] wrote.
     pub fn load(path: &Path) -> Res<Profile> {
         let f = std::fs::File::open(path).map_err(file(path))?;
         serde_json::from_reader(BufReader::new(GzDecoder::new(f)))
             .map_err(|_| Error::Damaged("profile"))
     }
 
+    /// How many files and pieces the update has.
     pub fn counts(&self) -> Counts {
         Counts {
             files: self.files.len(),
@@ -192,7 +197,10 @@ impl Profile {
     }
 }
 
-/// Checks every checksum of an update's romfs, the way the console would while reading.
+/// Checks every checksum in the romfs of an official or patched update.
+///
+/// Fails with [`Error::BadLevel`] or [`Error::BadRange`]. Reads the whole game, which takes
+/// some seconds.
 pub fn verify(base: &Path, update: &Path, keys: &Keys) -> Res<Counts> {
     with_programs(base, update, keys, |v| {
         let mut above = fs_header(&v.update.header, 1)[0xc8..0xe8].to_vec();

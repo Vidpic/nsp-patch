@@ -1,7 +1,7 @@
 # nsp-patch
 
-Create and apply patches for official updates of Switch games. A patch holds only the
-changes; players apply it to their own copy of the update (NSP).
+Create and apply patches for official updates of Switch games. A patch file has only
+what a mod changes; players apply it to their own copy of the update (NSP).
 
 ```sh
 pip install nsp-patch
@@ -10,9 +10,8 @@ pip install nsp-patch
 ```python
 import nsp_patch
 
-MAGIC = b"MYPATCH1"  # 8 bytes of your choice, every project has its own
+MAGIC = b"MYPATCH1"
 
-# once per official update; the profile can be published with the project
 nsp_patch.create_profile("base.nsp", "update.nsp", "prod.keys", "profile.json.gz")
 
 nsp_patch.create(
@@ -30,10 +29,9 @@ nsp_patch.create(
 nsp_patch.apply("game.mypatch", "update.nsp", "prod.keys", "new.nsp", magic=MAGIC)
 ```
 
-`verify` checks every checksum of an update, `check` tells quickly whether a patch fits
-and `read_info` what it is for. `apply` takes a `progress` function; an exception raised
-there stops the work. Damaged or wrong files raise `PatchError`.
+`create_profile` runs once per official update. `create` then needs neither the game nor
+any keys. `verify` checks all checksums of a finished update.
 
-You need the `prod.keys` of your own console. This package does not include keys.
+Applying a patch takes the `prod.keys` of your own console. They are not included here.
 
 Needs Python 3.11 or later.

@@ -1,17 +1,17 @@
 """Create and apply patches for official updates of Switch games.
 
-A patch holds only the changes. Applied to the player's own update (NSP), it gives a
-new update that replaces the official one.
+A patch file has only what a mod changes. Players apply it to their own copy of the
+official update (NSP) and get a new update to install.
 
-- `create_profile` describes an official update once. The profile holds no game content
-  and no keys.
-- `create` builds a patch from a profile and the changes. It needs no NSP and no keys.
-- `apply` writes the patched update, `check` tells beforehand whether a patch fits.
+- `create_profile` describes an official update. The profile has no game content and no
+  keys, so a project can publish it.
+- `create` builds a patch from a profile and the changes, without the game or any keys.
+- `check` tells whether a patch fits an update, `apply` writes the patched update.
 - `verify` checks every checksum of an update.
 
-`magic` are the 8 bytes a patch file starts with. Every project picks its own.
+`magic` is the start of a patch file, 8 bytes that every project picks for itself.
 
-Damaged or wrong files raise `PatchError`, files that cannot be opened `OSError`.
+Damaged or wrong files raise `PatchError`. Files that cannot be opened raise `OSError`.
 """
 
 from collections.abc import Callable, Iterable, Mapping
@@ -38,7 +38,7 @@ Files = Mapping[str, bytes]
 
 @dataclass(frozen=True)
 class Info:
-    """What a patch says about itself."""
+    """The description at the start of a patch file."""
 
     version: str
     """Version of the patch."""
@@ -79,13 +79,13 @@ def create(
     """Writes a patch file.
 
     - `version`, `game`, `update_name`: shown to players, see `Info`.
-    - `meta_version`: internal version of the finished update, such as `15 << 16`. It has
-      to be above the official one, so that consoles install it.
+    - `meta_version`: internal version of the finished update, such as `15 << 16`. Consoles
+      install it only if it is above that of the official update.
     - `romfs`: new or changed files of the game, by path.
     - `code`: address in memory and new bytes for `main`.
     - `control`, `legal`, `manual`: files to replace in the icon and name data, the legal
-      information and the manual. If the update stores only differences to the base
-      game's manual, `manual` has to be complete.
+      information and the manual. Many updates store only differences to the manual
+      of the base game; for those, `manual` has to be complete.
     """
     files = [dict(f or {}) for f in (romfs, control, legal, manual)]
     return Info(
@@ -96,14 +96,14 @@ def create(
 
 
 def read_info(patch: Path, *, magic: bytes) -> Info:
-    """What the patch is for. Does not read the changes themselves."""
+    """Reads what a patch is for."""
     return Info(*_nsp_patch.read_info(patch, magic))
 
 
 def check(patch: Path, update: Path, keys: Path, *, magic: bytes) -> None:
     """Raises `PatchError` if the patch is not for this update.
 
-    Quick, because it does not read the update whole; `apply` does.
+    Reads only the headers and takes no time. Changes to the contents are found by `apply`.
     """
     _nsp_patch.check(patch, magic, update, keys)
 

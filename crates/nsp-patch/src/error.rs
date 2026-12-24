@@ -2,59 +2,75 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// The result of everything in this crate that can fail.
 pub type Res<T> = Result<T, Error>;
 
-/// Everything that can go wrong. `Display` is English; programs in other languages match on it.
+/// Everything that can go wrong.
+///
+/// The messages are English. A program in another language can match on the variants and
+/// use its own.
 #[derive(Debug)]
 pub enum Error {
-    /// for progress callbacks that want to stop the work
+    /// A [`Progress`](crate::Progress) callback returns this to stop the work.
     Cancelled,
-    /// a file could not be opened, created or renamed
+    /// This file could not be opened, created or renamed.
     File(PathBuf, io::Error),
+    /// Reading an opened file failed.
     Read(io::Error),
+    /// Writing failed, most often because the disk is full.
     Write(io::Error),
-    /// the result would replace the update it is made from
+    /// The result would replace the update it is made from.
     SameFile,
 
+    /// This file is not an NSP file.
     NotNsp(PathBuf),
+    /// The NSP file ends too early, as after an aborted download.
     NspTruncated,
+    /// The NSP file has no ticket for its encrypted contents.
     TicketMissing,
-    /// the ticket is bound to one console
+    /// The ticket is bound to one console. The update has to be dumped with a common ticket.
     TicketPersonal,
+    /// The NSP file has no Meta NCA.
     MetaMissing,
+    /// The key file does not have the key of this name.
     KeyMissing(String),
+    /// The NSP file cannot be decrypted with these keys.
     WrongKeys,
 
+    /// This file does not start with the signature of the [`Format`](crate::Format).
     NotPatch(PathBuf),
+    /// The patch file is cut off or changed.
     PatchDamaged,
-    /// not the update the patch was made for
+    /// The patch was made for another update than the one given.
     WrongUpdate {
+        /// The game the patch is for.
         game: String,
+        /// The version of the official update the patch is for.
         update: String,
     },
-    /// a checksum of the update is wrong
+    /// The update differs from the official one.
     UpdateModified,
-    /// the update's code has another build id
+    /// The `main` in the update has another build id than the patch expects.
     WrongBuild,
+    /// The code in the update does not match its own checksum.
     CodeModified,
-    /// a code change points outside of the program
+    /// A code change points outside of the program.
     CodeOutside,
-
-    /// two code changes write to this address
+    /// Two code changes write to this address.
     CodeOverlap(u32),
-    /// a patch would contain two files that cannot exist side by side, or an empty name
+    /// This path is empty, has an empty, `.` or `..` part, or is a file and a folder at once.
     BadPath(String),
 
-    /// a part that cannot be read
+    /// This part of a file cannot be read.
     Damaged(&'static str),
-    /// valid, but nothing this crate can handle
+    /// The file is valid, but this crate cannot handle it.
     Unsupported(&'static str),
 
-    /// base game and update belong to different games
+    /// The base game and the update belong to different games.
     BaseMismatch,
-    /// a level of the hash tree is wrong, counted from 1
+    /// This level of the hash tree is wrong. The top level is 1.
     BadLevel(usize),
-    /// wrong checksum in this range of the image
+    /// The romfs image has a wrong checksum between these two offsets.
     BadRange(u64, u64),
 }
 

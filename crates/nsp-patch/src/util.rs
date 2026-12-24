@@ -45,10 +45,13 @@ pub fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// The console's keys, as in a `prod.keys` file.
+/// The keys of a console, read from a `prod.keys` file.
 pub struct Keys(HashMap<String, Vec<u8>>);
 
 impl Keys {
+    /// Reads lines like `header_key = 00ff…`. Other lines are skipped, so a file without
+    /// any keys loads, too; [`Keys::get`] and [`Nsp::check_keys`](crate::Nsp::check_keys)
+    /// tell whether the right ones are there.
     pub fn load(path: &Path) -> Res<Keys> {
         let text = std::fs::read(path).map_err(file(path))?;
         let text = String::from_utf8_lossy(&text);
@@ -59,6 +62,8 @@ impl Keys {
             .collect();
         Ok(Keys(map))
     }
+    /// The key called `name`, which is lowercase. Fails with [`Error::KeyMissing`] if it is
+    /// not in the file or does not have `N` bytes.
     pub fn get<const N: usize>(&self, name: &str) -> Res<[u8; N]> {
         self.0
             .get(name)

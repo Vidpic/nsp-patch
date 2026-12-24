@@ -1,4 +1,4 @@
-//! Official update + patch = patched update.
+//! Writing the patched update.
 use crate::error::*;
 use crate::nca::*;
 use crate::patch::*;
@@ -83,7 +83,10 @@ pub fn inner_pfs(fs: &[u8], section: &[u8]) -> Res<Vec<u8>> {
     piece(section, u64_at(fs, 0x40), u64_at(fs, 0x48), "section").map(<[u8]>::to_vec)
 }
 
-/// Called with bytes done and in total; an error stops the work and removes the output.
+/// Called with the bytes done and the bytes in total, every few megabytes.
+///
+/// An error stops the work, removes the unfinished file and is returned by [`Patch::apply`].
+/// [`Error::Cancelled`] is meant for this.
 pub type Progress<'a> = &'a mut dyn FnMut(u64, u64) -> Res<()>;
 
 fn find_program<'a, 'n>(ncas: &'a [Nca<'n>], info: &Info) -> Res<&'a Nca<'n>> {
@@ -96,15 +99,21 @@ fn find_program<'a, 'n>(ncas: &'a [Nca<'n>], info: &Info) -> Res<&'a Nca<'n>> {
 }
 
 impl Patch {
-    /// Is this the update the patch was made for? Quick, as it does not read the files whole.
+    /// Is this the update the patch was made for?
+    ///
+    /// Reads only the headers and takes no time. Changes to the contents are found by
+    /// [`Patch::apply`].
     pub fn check(&self, update: &Path, keys: &Keys) -> Res<()> {
         let nsp = Nsp::open(update)?;
         let ncas = nsp.ncas(keys)?;
         find_program(&ncas, &self.info).map(|_| ())
     }
 
-    /// Writes the patched update to `target`. Checks the whole official update meanwhile;
-    /// after an error nothing is left behind.
+    /// Writes the patched update to `target`, replacing a file that is there.
+    ///
+    /// The work is done in a `.part` file beside it, which is renamed at the end and removed
+    /// after an error. The checksums of the official contents are compared while they are
+    /// copied; [`Error::UpdateModified`] means that the update is not the official one.
     pub fn apply(self, update: &Path, keys: &Keys, target: &Path, progress: Progress) -> Res<()> {
         apply(self, update, keys, target, progress)
     }

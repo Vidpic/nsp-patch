@@ -16,9 +16,10 @@ pub struct Entry {
     pub size: u64,
 }
 
+/// An opened NSP file, such as a game or an update.
 pub struct Nsp {
-    pub file: File,
-    pub entries: Vec<Entry>,
+    pub(crate) file: File,
+    pub(crate) entries: Vec<Entry>,
 }
 
 /// Parses a PFS0 header; the offsets returned count from the start of the PFS0.
@@ -71,6 +72,8 @@ pub fn pfs0_header(files: &[(String, u64)], pad: usize) -> Vec<u8> {
 }
 
 impl Nsp {
+    /// Reads the list of contents, for which no keys are needed. Fails with
+    /// [`Error::NotNsp`] for other files and with [`Error::NspTruncated`] if the end is missing.
     pub fn open(path: &Path) -> Res<Nsp> {
         let mut file = File::open(path).map_err(file(path))?;
         let mut head = vec![0; 0x10000];
@@ -92,7 +95,12 @@ impl Nsp {
         }
         Ok(Nsp { file, entries })
     }
-    pub fn read(&self, offset: u64, buf: &mut [u8]) -> Res<()> {
+    /// Do these keys open the file? Fails with [`Error::KeyMissing`] or [`Error::WrongKeys`]
+    /// if not.
+    pub fn check_keys(&self, keys: &Keys) -> Res<()> {
+        self.ncas(keys).map(|_| ())
+    }
+    pub(crate) fn read(&self, offset: u64, buf: &mut [u8]) -> Res<()> {
         let mut f = &self.file;
         f.seek(SeekFrom::Start(offset)).map_err(Error::Read)?;
         f.read_exact(buf).map_err(|e| match e.kind() {
@@ -100,12 +108,12 @@ impl Nsp {
             _ => Error::Read(e),
         })
     }
-    pub fn whole(&self, e: &Entry) -> Res<Vec<u8>> {
+    pub(crate) fn whole(&self, e: &Entry) -> Res<Vec<u8>> {
         let mut b = vec![0; e.size as usize];
         self.read(e.offset, &mut b)?;
         Ok(b)
     }
-    pub fn title_key(&self, rights: &[u8], keys: &Keys) -> Res<[u8; 16]> {
+    pub(crate) fn title_key(&self, rights: &[u8], keys: &Keys) -> Res<[u8; 16]> {
         for e in self
             .entries
             .iter()
@@ -125,7 +133,7 @@ impl Nsp {
         }
         Err(Error::TicketMissing)
     }
-    pub fn ncas(&self, keys: &Keys) -> Res<Vec<Nca<'_>>> {
+    pub(crate) fn ncas(&self, keys: &Keys) -> Res<Vec<Nca<'_>>> {
         self.entries
             .iter()
             .filter(|e| e.name.ends_with(".nca"))

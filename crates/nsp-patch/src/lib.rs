@@ -1,36 +1,50 @@
-//! Creates and applies patches for official updates of Switch games. The player's own update
-//! (NSP) plus a patch file gives a new update with changed files and code; the patch holds only
-//! the changes. Knows no particular game: which update a patch belongs to is written in it.
+//! Creates and applies patches for official updates of Switch games.
 //!
-//! Applying a patch, with the keys of the player's console:
+//! A mod or translation is published as a patch file with the new files and code. Players
+//! apply it to their own copy of the official update (NSP) and get a new update.
+//!
+//! # Applying a patch
 //!
 //! ```no_run
 //! use nsp_patch::{Format, Keys};
 //! use std::path::Path;
 //!
-//! // every project picks its own signature and file extension
+//! // The signature and extension are up to your project.
 //! const FORMAT: Format = Format { magic: *b"MYPATCH1", extension: "mypatch" };
 //!
 //! let patch = FORMAT.open(Path::new("game.mypatch"))?;
-//! let keys = Keys::load(Path::new("prod.keys"))?;
 //! println!("{} {}", patch.info.game, patch.info.version);
+//!
+//! let keys = Keys::load(Path::new("prod.keys"))?;
 //! patch.apply(Path::new("update.nsp"), &keys, Path::new("new.nsp"), &mut |done, total| {
 //!     println!("{} %", done * 100 / total);
-//!     Ok(()) // or Err(Error::Cancelled) to stop
+//!     Ok(()) // Err(Error::Cancelled) would stop here
 //! })?;
 //! # Ok::<(), nsp_patch::Error>(())
 //! ```
 //!
-//! Creating one. The [`Profile`] is made once from base game and update; it holds no game
-//! content and no keys, so patches can then be built anywhere, also in public CI:
+//! # Creating a patch
+//!
+//! First describe the official update in a [`Profile`]. This is the only step that needs the
+//! game and the keys:
 //!
 //! ```no_run
-//! # use nsp_patch::{Changes, Format, Keys, Profile};
-//! # use std::path::Path;
-//! # const FORMAT: Format = Format { magic: *b"MYPATCH1", extension: "mypatch" };
-//! let keys = Keys::load(Path::new("prod.keys"))?;
-//! Profile::new(Path::new("base.nsp"), Path::new("update.nsp"), &keys)?.save(Path::new("profile.json.gz"))?;
+//! use nsp_patch::{Keys, Profile};
+//! use std::path::Path;
 //!
+//! let keys = Keys::load(Path::new("prod.keys"))?;
+//! let profile = Profile::new(Path::new("base.nsp"), Path::new("update.nsp"), &keys)?;
+//! profile.save(Path::new("profile.json.gz"))?;
+//! # Ok::<(), nsp_patch::Error>(())
+//! ```
+//!
+//! Then build as many patches from it as you like:
+//!
+//! ```no_run
+//! use nsp_patch::{Changes, Format, Profile};
+//! use std::path::Path;
+//!
+//! # const FORMAT: Format = Format { magic: *b"MYPATCH1", extension: "mypatch" };
 //! let changes = Changes {
 //!     version: "1.0.0".into(),
 //!     game: "My Game".into(),
@@ -45,8 +59,16 @@
 //! # Ok::<(), nsp_patch::Error>(())
 //! ```
 //!
-//! What the update has to look like: one program whose romfs is stored as differences to the
-//! base game (BKTR), and a ticket that is not bound to a console.
+//! [`verify`] checks the finished update.
+//!
+//! # Supported updates
+//!
+//! The update has to have exactly one program, with the romfs stored as differences to the
+//! base game (BKTR), and a common ticket. Others fail with [`Error::Unsupported`] or
+//! [`Error::TicketPersonal`].
+
+#![warn(missing_docs)]
+
 mod apply;
 mod bktr;
 mod build;
