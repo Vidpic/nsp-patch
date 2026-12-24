@@ -68,7 +68,7 @@ jobs:
       - run: uvx maturin@1.17.0 build --profile dev --locked -m crates/python/Cargo.toml --out dist
       - name: Test the wheel
         run: |
-          for python in 3.11 3.14; do
+          for python in 3.11 3.15; do
             run="uv run --isolated --no-project --python $python --with $(ls dist/*.whl) --with pytest --with mypy"
             $run python -m pytest -rs crates/python/tests
             $run python -m mypy.stubtest nsp_patch._nsp_patch

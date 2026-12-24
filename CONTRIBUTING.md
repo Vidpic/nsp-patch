@@ -9,7 +9,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 cargo test --workspace --all-features
-cargo +1.88 check -p nsp-patch    # the `rust-version` in Cargo.toml
+cargo +1.89 check -p nsp-patch    # the `rust-version` in Cargo.toml
 
 python3 -m venv .venv
 .venv/bin/pip install maturin==1.17.0 pytest mypy ruff==0.17.8

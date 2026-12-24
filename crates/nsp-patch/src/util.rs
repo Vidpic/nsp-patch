@@ -1,9 +1,7 @@
 //! Small helpers: little-endian access, keys and AES modes.
 use crate::error::*;
 use aes::Aes128;
-use aes::cipher::{
-    BlockDecrypt, BlockEncrypt, KeyInit, KeyIvInit, StreamCipher, generic_array::GenericArray,
-};
+use aes::cipher::{BlockCipherDecrypt, BlockCipherEncrypt, KeyInit, KeyIvInit, StreamCipher};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
@@ -72,7 +70,7 @@ impl Keys {
 pub fn ecb(key: &[u8; 16], data: &mut [u8], encrypt: bool) {
     let c = Aes128::new(key.into());
     for b in data.as_chunks_mut::<16>().0 {
-        let b = GenericArray::from_mut_slice(b);
+        let b = b.into();
         if encrypt {
             c.encrypt_block(b)
         } else {
@@ -83,16 +81,16 @@ pub fn ecb(key: &[u8; 16], data: &mut [u8], encrypt: bool) {
 
 /// AES-XTS over 0x200 byte sectors with the big-endian sector number NCA headers use.
 pub fn xts(key: &[u8; 32], data: &mut [u8], encrypt: bool) {
-    let c = Aes128::new(key[..16].into());
-    let t = Aes128::new(key[16..].into());
+    let c = Aes128::new(key[..16].try_into().unwrap());
+    let t = Aes128::new(key[16..].try_into().unwrap());
     for (n, sector) in data.as_chunks_mut::<0x200>().0.iter_mut().enumerate() {
         let mut tw = (n as u128).to_be_bytes();
-        t.encrypt_block(GenericArray::from_mut_slice(&mut tw));
+        t.encrypt_block((&mut tw).into());
         let mut tw = u128::from_le_bytes(tw);
         for b in sector.as_chunks_mut::<16>().0 {
             let x = u128::from_le_bytes(*b) ^ tw;
             b.copy_from_slice(&x.to_le_bytes());
-            let g = GenericArray::from_mut_slice(b);
+            let g = (&mut *b).into();
             if encrypt {
                 c.encrypt_block(g)
             } else {
