@@ -3,7 +3,17 @@
 from collections.abc import Callable, Mapping, Sequence
 from os import PathLike
 
-__all__ = ["PatchError", "create_profile", "verify", "create", "read_info", "check", "apply"]
+__all__ = [
+    "PatchError",
+    "create_profile",
+    "verify",
+    "create",
+    "read_info",
+    "nacp_to_json",
+    "nacp_from_json",
+    "check",
+    "apply",
+]
 
 _Path = str | PathLike[str]
 _Files = Mapping[str, bytes]
@@ -28,6 +38,8 @@ def create(
     manual: _Files,
 ) -> _Info: ...
 def read_info(patch: _Path, magic: bytes) -> _Info: ...
+def nacp_to_json(data: bytes) -> str: ...
+def nacp_from_json(text: str, version: str) -> bytes: ...
 def check(patch: _Path, magic: bytes, update: _Path, keys: _Path) -> None: ...
 def apply(
     patch: _Path,

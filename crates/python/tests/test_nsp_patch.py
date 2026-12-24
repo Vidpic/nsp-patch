@@ -4,6 +4,7 @@ from pathlib import Path
 
 import nsp_patch
 import pytest
+from nsp_patch import nacp
 
 MAGIC = b"PYTHONPA"
 UPDATE = Path(__file__).parents[3] / "target/test-update"
@@ -91,3 +92,17 @@ def test_errors(folder: Path) -> None:
         create(folder, {}, [(0x10, b"\1\2"), (0x11, b"\1")])
     with pytest.raises(nsp_patch.PatchError, match="path"):
         create(folder, {"../a": b""}, [])
+
+
+def test_nacp() -> None:
+    text = """{
+      // the name
+      "titles": {"all": {"name": "Spiel für alle", "publisher": "Ich"}},
+      "display_version": "2.0|{version}"
+    }"""
+    data = nacp.from_json(text, "1.5")
+    readable = nacp.to_json(data)
+    assert '"display_version": "2.0|1.5"' in readable and "Spiel für alle" in readable
+    assert nacp.from_json(readable) == data
+    with pytest.raises(nsp_patch.PatchError, match="unknown setting colour"):
+        nacp.from_json(text.replace("display_version", "colour"))

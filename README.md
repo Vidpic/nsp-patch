@@ -17,6 +17,7 @@
 
 - players patch their own copy of the update (NSP) and get a new one to install
 - a patch file has only what the mod changes
+- `control.nacp` (name, publisher, version, settings) can be edited as commented JSON
 - patches are built without the game or any keys, for example in public CI
 - the official update is checked against its checksums while it is patched
 - after an error or a stop, no unfinished file is left behind
@@ -92,6 +93,7 @@ The Python tests run separately, see [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Documentation
 
 - Rust API: [docs.rs](https://docs.rs/nsp-patch) or `cargo doc --open`
+- Editing `control.nacp`: [`nacp`](https://docs.rs/nsp-patch/latest/nsp_patch/nacp/)
 - Patch file format: [`Format`](https://docs.rs/nsp-patch/latest/nsp_patch/struct.Format.html)
 - Python API: the docstrings in
   [`nsp_patch`](crates/python/python/nsp_patch/__init__.py)

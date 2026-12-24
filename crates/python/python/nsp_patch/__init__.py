@@ -8,6 +8,7 @@ official update (NSP) and get a new update to install.
 - `create` builds a patch from a profile and the changes, without the game or any keys.
 - `check` tells whether a patch fits an update, `apply` writes the patched update.
 - `verify` checks every checksum of an update.
+- The module `nacp` edits the name, publisher and version that the HOME Menu shows.
 
 `magic` is the start of a patch file, 8 bytes that every project picks for itself.
 
@@ -18,7 +19,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from os import PathLike
 
-from . import _nsp_patch
+from . import _nsp_patch, nacp
 from ._nsp_patch import PatchError
 
 __all__ = [
@@ -28,6 +29,7 @@ __all__ = [
     "check",
     "create",
     "create_profile",
+    "nacp",
     "read_info",
     "verify",
 ]
@@ -83,9 +85,9 @@ def create(
       install it only if it is above that of the official update.
     - `romfs`: new or changed files of the game, by path.
     - `code`: address in memory and new bytes for `main`.
-    - `control`, `legal`, `manual`: files to replace in the icon and name data, the legal
-      information and the manual. Many updates store only differences to the manual
-      of the base game; for those, `manual` has to be complete.
+    - `control`, `legal`, `manual`: files to replace in the icons and `control.nacp` (see
+      `nacp`), the legal information and the manual. Many updates store only differences to
+      the manual of the base game; for those, `manual` has to be complete.
     """
     files = [dict(f or {}) for f in (romfs, control, legal, manual)]
     return Info(

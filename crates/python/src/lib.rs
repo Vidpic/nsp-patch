@@ -8,6 +8,7 @@ use nsp_patch::{Changes, Error, Format, Info, Keys, Profile};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyOSError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyBytes;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
@@ -127,6 +128,17 @@ mod native {
             .open(&patch)
             .map(|p| fields(p.info))
             .map_err(failure)
+    }
+
+    #[pyfunction]
+    fn nacp_to_json(data: &[u8]) -> PyResult<String> {
+        nsp_patch::nacp::to_json(data).map_err(failure)
+    }
+
+    #[pyfunction]
+    fn nacp_from_json(py: Python<'_>, text: &str, version: &str) -> PyResult<Py<PyBytes>> {
+        let data = nsp_patch::nacp::from_json(text, version).map_err(failure)?;
+        Ok(PyBytes::new(py, &data).unbind())
     }
 
     #[pyfunction]

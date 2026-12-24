@@ -32,6 +32,9 @@ nsp_patch.apply("game.mypatch", "update.nsp", "prod.keys", "new.nsp", magic=MAGI
 `create_profile` runs once per official update. `create` then needs neither the game nor
 any keys. `verify` checks all checksums of a finished update.
 
+The module `nsp_patch.nacp` turns `control.nacp` (name, publisher, version, settings) into
+commented JSON and back.
+
 Applying a patch takes the `prod.keys` of your own console. They are not included here.
 
 Needs Python 3.11 or later.

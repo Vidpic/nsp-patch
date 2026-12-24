@@ -37,7 +37,8 @@ pub struct Changes {
     pub code: Vec<(u32, Vec<u8>)>,
     /// New or changed files of the game.
     pub romfs: BTreeMap<String, Vec<u8>>,
-    /// Files to replace in the Control NCA, which has the name and the icons.
+    /// Files to replace in the Control NCA, which has the icons and `control.nacp`;
+    /// see [`nacp`](crate::nacp).
     pub control: BTreeMap<String, Vec<u8>>,
     /// Files to replace in the legal information.
     pub legal: BTreeMap<String, Vec<u8>>,

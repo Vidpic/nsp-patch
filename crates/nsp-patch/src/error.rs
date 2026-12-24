@@ -61,6 +61,9 @@ pub enum Error {
     /// This path is empty, has an empty, `.` or `..` part, or is a file and a folder at once.
     BadPath(String),
 
+    /// The JSON for a `control.nacp` has this mistake.
+    BadNacp(String),
+
     /// This part of a file cannot be read.
     Damaged(&'static str),
     /// The file is valid, but this crate cannot handle it.
@@ -104,6 +107,7 @@ impl fmt::Display for Error {
             CodeOutside => write!(f, "a code change lies outside of the program"),
             CodeOverlap(a) => write!(f, "two code changes overlap at {a:#x}"),
             BadPath(p) => write!(f, "\"{p}\" cannot be used as a path"),
+            BadNacp(text) => write!(f, "control.nacp: {text}"),
             Damaged(what) => write!(f, "damaged {what}"),
             Unsupported(what) => write!(f, "not supported: {what}"),
             BaseMismatch => write!(f, "base game and update do not belong together"),

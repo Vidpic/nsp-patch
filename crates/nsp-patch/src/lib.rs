@@ -59,7 +59,8 @@
 //! # Ok::<(), nsp_patch::Error>(())
 //! ```
 //!
-//! [`verify`] checks the finished update.
+//! [`verify`] checks the finished update. The [`nacp`] module edits the name, publisher and
+//! version that the HOME Menu shows.
 //!
 //! # Supported updates
 //!
@@ -74,6 +75,7 @@ mod bktr;
 mod build;
 mod error;
 pub mod find;
+pub mod nacp;
 mod nca;
 mod patch;
 mod profile;
