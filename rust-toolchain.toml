@@ -1,0 +1,5 @@
+# Pinned, because a new Rust brings new lints and CI treats them as errors.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

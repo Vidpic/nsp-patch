@@ -1,0 +1,40 @@
+name: Audit
+
+# Known vulnerabilities in the dependencies, and mistakes in the workflows. Not in
+# ci.yml: a new advisory is about code that did not change, and must not block a
+# release that has nothing to do with it.
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  push:
+    branches: [main]
+    paths: ['**/Cargo.lock', '.github/**']
+  pull_request:
+    paths: ['**/Cargo.lock', '.github/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    # One core, a third of the price.
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@v2.91.7
+        with:
+          tool: cargo-audit,uv,zizmor@1.33.1
+      # Reads Cargo.lock only.
+      - run: cargo-audit audit
+      # 1.7.12 does not know this runner yet.
+      - run: uvx --from actionlint-py==1.7.12.25 actionlint -ignore 'label "ubuntu-26.04-arm" is unknown'
+      - run: zizmor .
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # .github/workflows/actions.lock holds the commit of every action. After a
+      # change to a `uses:`, run `gh actions-lock`.
+      - uses: github/gh-actions-lock@verify/v0.5.1

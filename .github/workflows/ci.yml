@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a pull request stops the run it replaces.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Faster to compile and link, and a smaller cache.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  # One job on arm64, the fastest runner: starting a second takes longer than the
+  # checks.
+  check:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # The runner's Rust saves the download when it is the pinned one. If not,
+      # rustup installs what rust-toolchain.toml names at the first cargo call.
+      - name: Set up Rust
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          case "$(rustc +stable --version)" in
+            "rustc $channel "*)
+              echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV" ;;
+          esac
+      # Only main writes the cache; pull requests read it.
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2.91.7
+        with:
+          tool: uv
+      - run: cargo fmt --all --check
+      # `--locked`: a Cargo.lock that does not match the manifests is an error.
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo doc --locked --workspace --all-features --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      # Also writes the update that the Python tests use.
+      - run: cargo test --locked --workspace --all-features
+      # Builds the packages as crates.io gets them.
+      - run: cargo publish --workspace --locked --dry-run
+      # The `rust-version` in Cargo.toml.
+      - name: Check on the oldest Rust
+        run: |
+          oldest=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$oldest" --profile minimal --no-self-update
+          cargo "+$oldest" check --locked -p nsp-patch
+        env:
+          CARGO_TARGET_DIR: target/oldest
+      - run: uvx ruff@0.17.8 check crates/python
+      - run: uvx ruff@0.17.8 format --check crates/python
+      # One abi3 wheel, tested on the oldest Python it supports and the newest.
+      - run: uvx maturin@1.17.0 build --profile dev --locked -m crates/python/Cargo.toml --out dist
+      - name: Test the wheel
+        run: |
+          for python in 3.11 3.14; do
+            run="uv run --isolated --no-project --python $python --with $(ls dist/*.whl) --with pytest --with mypy"
+            $run python -m pytest -rs crates/python/tests
+            $run python -m mypy.stubtest nsp_patch._nsp_patch
+            $run python -m mypy --strict crates/python/python crates/python/tests
+          done

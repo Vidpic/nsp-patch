@@ -1,0 +1,21 @@
+[package]
+name = "nsp-patch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Create and apply patches for official updates of Switch games, from the player's own NSP"
+repository.workspace = true
+license.workspace = true
+readme = "../../README.md"
+keywords = ["switch", "nsp", "nca", "patch", "modding"]
+categories = ["encoding", "game-development"]
+include = ["/src", "/LICENSE"]
+
+[dependencies]
+aes = "0.8"
+ctr = "0.9"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-decode", "safe-encode"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"

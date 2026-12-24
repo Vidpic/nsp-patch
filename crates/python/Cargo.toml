@@ -1,0 +1,21 @@
+[package]
+name = "nsp-patch-python"
+version.workspace = true
+edition.workspace = true
+description = "Create and apply patches for official updates of Switch games"
+repository.workspace = true
+license.workspace = true
+# Goes to PyPI as wheels, never to crates.io.
+publish = false
+
+[lib]
+name = "_nsp_patch"
+crate-type = ["cdylib"]
+# Tested through Python (CONTRIBUTING.md, "Checks"). A Rust test binary would
+# link `libpython`, which `cargo test --workspace` must not need.
+test = false
+doctest = false
+
+[dependencies]
+nsp-patch.workspace = true
+pyo3.workspace = true

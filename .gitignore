@@ -1,0 +1,6 @@
+target/
+# Python: the venv, caches and the module `maturin develop` builds.
+.venv/
+__pycache__/
+crates/python/python/nsp_patch/*.so
+dist/

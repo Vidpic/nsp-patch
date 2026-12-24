@@ -1,0 +1,186 @@
+name: Publish
+
+# A `v<version>` tag on main publishes the crate to crates.io and the `nsp-patch`
+# wheels to PyPI, then makes a GitHub release with the notes from CHANGELOG.md. The
+# registries authenticate the workflow over OIDC, so there is no token in this
+# repository. No job reads a cache, which a pull request could have filled.
+#
+# A published version number can never be reused.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+
+jobs:
+  # First and cheap: a tag that must not be released stops here.
+  tag:
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # To read the result of CI.
+      actions: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          # All branches, for the check against main.
+          fetch-depth: 0
+          persist-credentials: false
+      # A tag on a side branch would publish code that was never merged.
+      - name: Refuse a tag that is not on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not an ancestor of origin/main"
+            exit 1
+          fi
+      # Catches a forgotten version bump before it reaches a registry.
+      - name: Refuse a tag that disagrees with Cargo.toml
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME disagrees with version $version in Cargo.toml"
+            exit 1
+          fi
+      - name: Take the release notes from the changelog
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v head="## $version - " '
+            index($0, "## ") == 1 { inside = index($0, head) == 1; if (inside) print > "heading"; next }
+            inside' CHANGELOG.md > notes.md
+          if ! grep -qE '[0-9]{4}-[0-9]{2}-[0-9]{2}$' heading 2>/dev/null; then
+            echo "::error::CHANGELOG.md has no '## $version - <date>'"
+            exit 1
+          fi
+      # CI ran on this commit when it reached main, so it does not run again.
+      - name: Wait for CI on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 80); do
+            result=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
+              --event push --limit 1 --json status,conclusion --jq '.[] | .status + " " + .conclusion')
+            case "$result" in
+              "completed success") exit 0 ;;
+              completed*) echo "::error::CI on this commit: $result"; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::no finished CI run on this commit"
+          exit 1
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: notes
+          path: notes.md
+
+  # One wheel per platform: the module is abi3, so each serves Python 3.11 and
+  # later. There is no sdist: the wheels cover the platforms, and building one
+  # takes a Rust toolchain.
+  wheels:
+    needs: tag
+    strategy:
+      matrix:
+        # `smoke`: the runner can import the wheel it built.
+        include:
+          - { runner: ubuntu-latest, target: x86_64-unknown-linux-gnu, args: --zig --compatibility manylinux2014, smoke: true }
+          - { runner: ubuntu-26.04-arm, target: aarch64-unknown-linux-gnu, args: --zig --compatibility manylinux2014, smoke: true }
+          - { runner: macos-latest, target: aarch64-apple-darwin, args: '', smoke: true }
+          - { runner: macos-latest, target: x86_64-apple-darwin, args: '', smoke: false }
+          - { runner: windows-latest, target: x86_64-pc-windows-msvc, args: '', smoke: true }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup target add ${{ matrix.target }}
+      - uses: taiki-e/install-action@v2.91.7
+        with:
+          tool: uv
+      - run: >-
+          uvx --from 'maturin[zig]==1.17.0' maturin build --release --locked
+          -m crates/python/Cargo.toml --target ${{ matrix.target }} --out dist ${{ matrix.args }}
+      - name: Import the wheel
+        if: matrix.smoke
+        run: uv run --isolated --no-project --python 3.11 --with "$(ls dist/*.whl)" python -c "import nsp_patch"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: wheel-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  crates-io:
+    needs: wheels
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # So that a release that failed later on can run again.
+      - name: Look for the version on crates.io
+        id: registry
+        run: |
+          status=$(curl -s -o /dev/null -w '%{http_code}' -A "$GITHUB_REPOSITORY" \
+            "https://crates.io/api/v1/crates/nsp-patch/${GITHUB_REF_NAME#v}")
+          case "$status" in
+            200) echo "published=true" >> "$GITHUB_OUTPUT" ;;
+            404) echo "published=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::crates.io answered $status"; exit 1 ;;
+          esac
+      - uses: rust-lang/crates-io-auth-action@v1.0.6
+        id: auth
+        if: steps.registry.outputs.published == 'false'
+      # All crates of the workspace but those with `publish = false`.
+      - run: cargo publish --workspace --locked
+        if: steps.registry.outputs.published == 'false'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  pypi:
+    needs: crates-io
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+
+  release:
+    needs: pypi
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: notes
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
+      - name: Make the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*
