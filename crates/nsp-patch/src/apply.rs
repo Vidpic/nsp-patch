@@ -1,4 +1,5 @@
 //! Writing the patched update.
+use crate::bktr::{Sub, dropped_before};
 use crate::error::*;
 use crate::nca::*;
 use crate::patch::*;
@@ -134,27 +135,80 @@ impl Out {
 
 const CHUNK: u64 = 4 << 20;
 
-/// Copies `keep` (offsets in the NCA) to `out` and returns the checksum of the whole official NCA.
+/// What to copy of the official Program NCA.
+struct Keep<'a> {
+    /// Offsets in the NCA.
+    range: std::ops::Range<u64>,
+    /// What to leave out of it, in order.
+    dropped: &'a [(u64, u64)],
+    /// The generations of the romfs section, and the one for what moves up.
+    subs: &'a [Sub],
+    generation: u32,
+}
+
+impl Keep<'_> {
+    /// Decrypts data that moves up and encrypts it for its new place.
+    fn recrypt(&self, nca: &Nca, at: u64, data: &mut [u8]) {
+        let s = nca.section(1);
+        let mut done = 0;
+        while done < data.len() {
+            let from = at + done as u64;
+            let i = self.subs.partition_point(|x| s.start + x.offset <= from);
+            let generation = self.subs[i.saturating_sub(1)].generation;
+            let n = self
+                .subs
+                .get(i)
+                .map_or(u64::MAX, |x| s.start + x.offset - from);
+            let to = data.len().min(done.saturating_add(n as usize));
+            ctr(&nca.key, s.secure, generation, from, &mut data[done..to]);
+            done = to;
+        }
+        let to = at - dropped_before(self.dropped, at);
+        ctr(&nca.key, s.secure, self.generation, to, data);
+    }
+}
+
+/// Copies `keep` to `out` and returns the checksum of the whole official NCA.
 /// Reading, writing and the two checksums run side by side, as each of them takes seconds.
 fn copy_official(
     nca: &Nca,
-    keep: std::ops::Range<u64>,
+    keep: Keep,
     out: &mut Out,
     cancel: &AtomicBool,
     each: &mut dyn FnMut(u64) -> Res<()>,
 ) -> Res<Vec<u8>> {
-    out.pos += keep.end - keep.start;
+    let Keep { range, dropped, .. } = &keep;
+    let gone = dropped_before(dropped, range.end);
+    out.pos += range.end - range.start - gone;
     let Out { file, hash, .. } = out;
     thread::scope(|s| {
         let (to_official, official) = sync_channel::<Arc<Vec<u8>>>(4);
         let (to_hash, hashing) = sync_channel::<Arc<Vec<u8>>>(4);
         let (to_file, writing) = sync_channel::<Arc<Vec<u8>>>(4);
+        let (to_new, moving) = sync_channel::<(u64, Arc<Vec<u8>>)>(4);
         let official = s.spawn(move || {
             let mut h = Sha256::new();
             official.iter().for_each(|b| h.update(&*b));
             h.finalize().to_vec()
         });
         s.spawn(move || hashing.iter().for_each(|b| hash.update(&*b)));
+        let keep = &keep;
+        s.spawn(move || {
+            for (at, b) in moving {
+                let b = match dropped.first() {
+                    Some(d) if at >= d.0 => {
+                        let mut b = b.to_vec();
+                        keep.recrypt(nca, at, &mut b);
+                        Arc::new(b)
+                    }
+                    _ => b,
+                };
+                // a closed channel means that the writer failed; its error is returned below
+                if to_file.send(b.clone()).is_err() || to_hash.send(b).is_err() {
+                    break;
+                }
+            }
+        });
         let writer = s.spawn(move || {
             // after an error the chunks still waiting are not worth writing
             writing
@@ -165,18 +219,19 @@ fn copy_official(
 
         let read: Res<()> = (|| {
             let mut at = 0;
+            let mut cuts = vec![range.start];
+            cuts.extend(dropped.iter().flat_map(|d| [d.0, d.1]));
+            cuts.extend([range.end, nca.entry.size]);
+            let mut cuts = cuts.into_iter().peekable();
             while at < nca.entry.size {
-                let to = [keep.start, keep.end, nca.entry.size]
-                    .into_iter()
-                    .find(|x| at < *x)
-                    .unwrap();
+                while cuts.next_if(|x| *x <= at).is_some() {}
+                let to = *cuts.peek().unwrap();
+                let wanted =
+                    range.contains(&at) && !dropped.iter().any(|d| (d.0..d.1).contains(&at));
                 let mut buf = vec![0; (to - at).min(CHUNK) as usize];
                 nca.nsp.read(nca.entry.offset + at, &mut buf)?;
                 let buf = Arc::new(buf);
-                // a closed channel means that the writer failed; its error is returned below
-                if keep.contains(&at)
-                    && (to_file.send(buf.clone()).is_err() || to_hash.send(buf.clone()).is_err())
-                {
+                if wanted && to_new.send((at, buf.clone())).is_err() {
                     break;
                 }
                 at += buf.len() as u64;
@@ -188,7 +243,7 @@ fn copy_official(
         if read.is_err() {
             cancel.store(true, Ordering::Relaxed);
         }
-        drop((to_official, to_hash, to_file));
+        drop((to_official, to_new));
         writer.join().unwrap()?;
         read?;
         Ok(official.join().unwrap())
@@ -244,13 +299,32 @@ fn program(
     {
         return Err(Error::Damaged("section table"));
     }
+    // offsets in the NCA from here on
+    let mut dropped = Vec::new();
+    let mut last = 0;
+    for &(a, b) in &info.dropped {
+        if a < last || a >= b || b > keep || a % 16 != 0 || b % 16 != 0 {
+            return Err(Error::PatchDamaged);
+        }
+        last = b;
+        dropped.push((rom.start + a, rom.start + b));
+    }
+    let gone: u64 = dropped.iter().map(|d| d.1 - d.0).sum();
+    let subs = match dropped.is_empty() {
+        true => Vec::new(),
+        false => nca.subs()?,
+    };
+    if !dropped.is_empty() && subs.is_empty() {
+        return Err(Error::Damaged("BKTR table"));
+    }
     let new = unhex(&info.romfs_header)
         .filter(|h| h.len() == 0x200)
         .ok_or(Error::PatchDamaged)?;
     let generation = u32_at(&new, 0x140);
     put(&mut header, 0x600, &new);
     let new_data = info.data + info.segs + info.subs;
-    let rom_end = rom.start + keep + align(new_data as u64, 0x4000);
+    let stop = rom.start + keep;
+    let rom_end = stop - gone + align(new_data as u64, 0x4000);
     let end = rom_end + exefs.len() as u64;
     ctr(&nca.key, code.secure, code.generation, rom_end, &mut exefs);
     seal(
@@ -262,14 +336,20 @@ fn program(
 
     // The official file is read whole, so that its checksum can be compared as well.
     out.write(&header)?;
-    let stop = rom.start + keep;
+    let kept = Keep {
+        range: 0xc00..stop,
+        dropped: &dropped,
+        subs: &subs,
+        generation,
+    };
+    let total = end + gone;
     let (mut loading, mut blob) = (Some(blob), None);
-    let official = copy_official(nca, 0xc00..stop, out, cancel, &mut |at| {
+    let official = copy_official(nca, kept, out, cancel, &mut |at| {
         // report a damaged patch as soon as it is known
         if let Some(b) = loading.take_if(|b| b.is_finished()) {
             blob = Some(b.join().unwrap()?);
         }
-        progress(at.min(stop), end)
+        progress(at.min(stop), total)
     })?;
     is_original(nca, &official)?;
     let blob = match loading {
@@ -278,10 +358,10 @@ fn program(
     };
     let mut tail = blob[..new_data].to_vec();
     pad_to(&mut tail, 0x4000);
-    ctr(&nca.key, rom.secure, generation, stop, &mut tail);
+    ctr(&nca.key, rom.secure, generation, stop - gone, &mut tail);
     out.write(&tail)?;
     out.write(&exefs)?;
-    progress(end, end)?;
+    progress(total, total)?;
     Ok(blob)
 }
 

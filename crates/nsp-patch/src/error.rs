@@ -41,6 +41,8 @@ pub enum Error {
     NotPatch(PathBuf),
     /// The patch file is cut off or changed.
     PatchDamaged,
+    /// The patch file needs a newer version of this crate.
+    PatchTooNew,
     /// The patch was made for another update than the one given.
     WrongUpdate {
         /// The game the patch is for.
@@ -98,6 +100,7 @@ impl fmt::Display for Error {
             WrongKeys => write!(f, "the NSP file cannot be decrypted with these keys"),
             NotPatch(p) => write!(f, "{} is not a patch file", p.display()),
             PatchDamaged => write!(f, "the patch file is damaged"),
+            PatchTooNew => write!(f, "the patch file needs a newer version of the patcher"),
             WrongUpdate { game, update } => {
                 write!(f, "this is not the official update {update} of {game}")
             }

@@ -34,7 +34,15 @@ pub struct Info {
     pub subs: usize,
     /// Replaced files as (part, path, size). The part is `control`, `legal` or `manual`.
     pub overlays: Vec<(String, String, usize)>,
+    /// Parts of the official romfs section that no file needs any more, as offsets from its
+    /// start. They are left out of the new update, and what follows moves up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<(u64, u64)>,
 }
+
+/// Set in the length of the description if [`Info::dropped`] is used. Version 0.1 takes the
+/// length for too large and refuses the patch, where it would write a broken update.
+pub(crate) const DROPS: u64 = 1 << 32;
 
 pub(crate) struct Contents<'a> {
     pub info: &'a Info,
@@ -55,7 +63,8 @@ pub(crate) type Stream = GzDecoder<std::io::BufReader<std::fs::File>>;
 ///
 /// A patch file has the 8 bytes of [`magic`](Format::magic) and one gzip stream with
 ///
-/// 1. the length of the description (`u64`, little-endian),
+/// 1. the length of the description (`u64`, little-endian), plus 2^32 if
+///    [`Info::dropped`] is used,
 /// 2. the description, an [`Info`] as JSON,
 /// 3. the new romfs data and its two BKTR tables,
 /// 4. the replaced files of the other parts, in the order of [`Info::overlays`].
@@ -88,6 +97,10 @@ impl Format {
         let mut n = [0; 8];
         stream.read_exact(&mut n).map_err(bad)?;
         let n = u64::from_le_bytes(n);
+        if n >= 2 * DROPS {
+            return Err(Error::PatchTooNew);
+        }
+        let n = n % DROPS;
         if n > 64 << 20 {
             return Err(Error::PatchDamaged);
         }

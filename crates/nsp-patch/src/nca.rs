@@ -1,4 +1,5 @@
 //! NSP and NCA containers: opening, reading and building.
+use crate::bktr::{Sub, read_subs};
 use crate::error::*;
 use crate::util::*;
 use std::fs::File;
@@ -216,6 +217,13 @@ impl<'a> Nca<'a> {
         }
         Ok(())
     }
+    /// The encryption generations of an update's romfs section.
+    pub fn subs(&self) -> Res<Vec<Sub>> {
+        let (fs, s) = (fs_header(&self.header, 1), self.section(1));
+        let mut t = vec![0; piece_len(u64_at(fs, 0x128))?];
+        self.read_gen(s, s.generation, u64_at(fs, 0x120), &mut t)?;
+        Ok(read_subs(&t, u32_at(fs, 0x138) as usize)?.0)
+    }
     /// A whole small section without BKTR.
     pub fn plain(&self, i: usize) -> Res<Vec<u8>> {
         let s = self.section(i);
@@ -229,6 +237,14 @@ impl<'a> Nca<'a> {
         self.read_gen(s, s.generation, 0, &mut b)?;
         Ok(b)
     }
+}
+
+/// The length of a table, which is never large.
+fn piece_len(n: u64) -> Res<usize> {
+    if n > 64 << 20 {
+        return Err(Error::Damaged("section header"));
+    }
+    Ok(n as usize)
 }
 
 /// Seals the 0xC00 byte header: section table, hashes and size, then encrypts it.

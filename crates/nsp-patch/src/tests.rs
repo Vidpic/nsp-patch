@@ -168,6 +168,17 @@ fn official() -> BTreeMap<String, Vec<u8>> {
 }
 
 fn update(keys: &Keys) -> Update {
+    update_of(&official(), 0x3210, None, keys)
+}
+
+/// `files` up to `half` of the image are in the update, the rest in the base game. From
+/// `renewed` on the romfs section has another generation, if given.
+fn update_of(
+    files: &BTreeMap<String, Vec<u8>>,
+    half: usize,
+    renewed: Option<u64>,
+    keys: &Keys,
+) -> Update {
     let hashed = |data: Vec<u8>| {
         let mut f = fs(3);
         put(&mut f, 0x28, &0x1000u32.to_le_bytes());
@@ -175,14 +186,13 @@ fn update(keys: &Keys) -> Update {
         let body = hashed_pfs(&mut f, &data, 0x1000);
         (0, f, body)
     };
-    // the first part of the image is in the update, the rest in the base game
-    let image = romfs::build(&official());
+    let image = romfs::build(files);
     let levels = ivfc_levels(hash_blocks(&image));
     let mut rom_header = fs(4);
     set_ivfc(&mut rom_header, &levels, image.len() as u64);
     let mut whole = [levels.concat(), image].concat();
     pad_to(&mut whole, 16);
-    let half = levels.concat().len() + 0x3210;
+    let half = levels.concat().len() + half;
     let mut rom = whole[..half].to_vec();
     pad_to(&mut rom, 0x4000);
     let segs = [
@@ -200,14 +210,20 @@ fn update(keys: &Keys) -> Update {
     let segs_at = rom.len() as u64;
     let segs = write_segs(&segs, whole.len() as u64);
     let subs_at = segs_at + segs.len() as u64;
-    let subs = write_subs(
-        &[Sub {
-            offset: 0,
-            generation: 7,
-        }],
-        subs_at,
-    );
-    for (pos, at, table, count) in [(0x100, segs_at, &segs, 2u32), (0x120, subs_at, &subs, 1)] {
+    let mut subs = vec![Sub {
+        offset: 0,
+        generation: 7,
+    }];
+    subs.extend(renewed.map(|offset| Sub {
+        offset,
+        generation: 5,
+    }));
+    let sub_count = subs.len() as u32;
+    let subs = write_subs(&subs, subs_at);
+    for (pos, at, table, count) in [
+        (0x100, segs_at, &segs, 2u32),
+        (0x120, subs_at, &subs, sub_count),
+    ] {
         put(&mut rom_header, pos, &at.to_le_bytes());
         put(
             &mut rom_header,
@@ -226,7 +242,14 @@ fn update(keys: &Keys) -> Update {
     );
     let base = pfs(&[("base.nca", &base)]);
 
-    let rom_section = (1, rom_header.clone(), [&rom[..], &segs, &subs].concat());
+    let mut data = [&rom[..], &segs].concat();
+    if let Some(at) = renewed {
+        // `nca` encrypts all with generation 7, which this takes back
+        let part = &mut data[at as usize..];
+        ctr(&KEY, 9, 7, 0xc00 + at, part);
+        ctr(&KEY, 9, 5, 0xc00 + at, part);
+    }
+    let rom_section = (1, rom_header.clone(), [data, subs].concat());
     let program = nca(
         PROGRAM,
         vec![
@@ -504,6 +527,120 @@ fn creates_a_patch() {
         );
     }
     assert!(!c.path("bad.test").exists());
+}
+
+/// Replaced files leave the update in steps of 8 MB, wherever they are stored.
+#[test]
+fn leaves_out_what_was_replaced() {
+    const MB: usize = 1 << 20;
+    let dir = Dir::new("drop");
+    let keys = keys(&dir);
+    let files: BTreeMap<String, Vec<u8>> = [
+        ("a", 3 * MB + 5),
+        ("b", 27 * MB + 1),
+        ("c", 9 * MB),
+        ("d", 0),
+        ("e", 18 * MB),
+        ("f", 100),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (p, n))| (p.to_string(), noise(n, 1000 * i as u32)))
+    .collect();
+    // the base game starts within `e`, the other generation within `c`
+    let u = update_of(&files, 45 * MB + 0x3210, Some(33 * MB as u64), &keys);
+    let base = dir.file("base.nsp", &u.base);
+    let old = dir.file("update.nsp", &u.nsp);
+    let profile = Profile::new(&base, &old, &keys).unwrap();
+    let (p, new) = (dir.0.join("p.test"), dir.0.join("new.nsp"));
+
+    let run = |names: &[&str]| {
+        let romfs: BTreeMap<_, _> = names
+            .iter()
+            .map(|n| (n.to_string(), format!("new {n}").into_bytes()))
+            .collect();
+        let changes = Changes {
+            romfs: romfs.clone(),
+            ..Default::default()
+        };
+        let info = FORMAT.create(&profile, &changes, &p).unwrap();
+        let mut last = (0, 0);
+        FORMAT
+            .open(&p)
+            .unwrap()
+            .apply(&old, &keys, &new, &mut |done, total| {
+                assert!(done >= last.0 && done <= total);
+                last = (done, total);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(last.0, last.1);
+        verify(&base, &new, &keys).unwrap();
+        let mut want = files.clone();
+        want.extend(romfs);
+        assert!(
+            profile::files(&base, &new, &keys).unwrap() == want,
+            "{names:?}"
+        );
+        let nsp = Nsp::open(&new).unwrap();
+        for e in nsp.entries.iter().filter(|e| e.name.ends_with(".nca")) {
+            assert_eq!(e.name[..32], hex(&sha(&nsp.whole(e).unwrap())[..16]));
+        }
+        let gone: u64 = info.dropped.iter().map(|d| d.1 - d.0).sum();
+        // the new front of the image takes a step of its own
+        let size = std::fs::metadata(&new).unwrap().len() + gone;
+        assert!(size.abs_diff(u.nsp.len() as u64 + 8 * MB as u64) < 1 << 20);
+        gone / MB as u64
+    };
+    assert_eq!(run(&["f"]), 0);
+    assert_eq!(run(&["b"]), 16);
+    assert_eq!(run(&["b", "c"]), 24);
+    assert_eq!(run(&["a", "b", "c"]), 32);
+    // most of `e` is in the base game
+    assert_eq!(run(&["a", "e"]), 5);
+    assert_eq!(run(&["a", "b", "c", "e", "f"]), 45);
+
+    // version 0.1 reads the length as larger than any description
+    let b = std::fs::read(&p).unwrap();
+    let mut z = flate2::read::GzDecoder::new(&b[8..]);
+    let mut n = [0; 8];
+    std::io::Read::read_exact(&mut z, &mut n).unwrap();
+    assert!(u64::from_le_bytes(n) > 64 << 20);
+}
+
+#[test]
+fn refuses_newer_and_impossible_patches() {
+    let c = Case::new("newer");
+    let write = |n: u64, json: &str| {
+        let mut z = GzEncoder::new(FORMAT.magic.to_vec(), Compression::fast());
+        z.write_all(&n.to_le_bytes()).unwrap();
+        z.write_all(json.as_bytes()).unwrap();
+        z.write_all(&noise(0x5180, 4)).unwrap();
+        z.write_all(OVERLAY).unwrap();
+        c.dir.file("p.test", &z.finish().unwrap());
+    };
+    write(2 << 32, "");
+    assert!(matches!(c.error(), Error::PatchTooNew));
+    let info = FORMAT
+        .open(&c.dir.file("p.test", &patch(&c.update, &c.update.program)))
+        .unwrap()
+        .info;
+    for dropped in [
+        vec![(8, 32)],
+        vec![(32, 32)],
+        vec![(64, 32)],
+        vec![(32, 64), (48, 96)],
+        vec![(0, 1 << 40)],
+        vec![(u64::MAX - 15, 16)],
+    ] {
+        let json = serde_json::to_string(&crate::Info {
+            dropped,
+            ..info.clone()
+        })
+        .unwrap();
+        write((1 << 32) + json.len() as u64, &json);
+        assert!(matches!(c.error(), Error::PatchDamaged), "{json}");
+    }
 }
 
 /// The Python tests use the same update (`crates/python/tests`).

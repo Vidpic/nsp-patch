@@ -17,6 +17,7 @@
 
 - players patch their own copy of the update (NSP) and get a new one to install
 - a patch file has only what the mod changes
+- large files that the mod replaces are left out of the new update
 - `control.nacp` (name, publisher, version, settings) can be edited as commented JSON
 - patches are built without the game or any keys, for example in public CI
 - the official update is checked against its checksums while it is patched

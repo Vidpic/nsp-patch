@@ -59,7 +59,7 @@ impl<'a> Virtual<'a> {
             update.read_gen(sec, generation, u64_at(fs, at), &mut t)?;
             Ok(t)
         };
-        let (subs, _) = read_subs(&table(0x120, sec.generation)?, u32_at(fs, 0x138) as usize)?;
+        let subs = update.subs()?;
         let g = subs[subs.partition_point(|s| s.offset <= u64_at(fs, 0x100)) - 1].generation;
         let (segs, _) = read_segs(&table(0x100, g)?, u32_at(fs, 0x118) as usize)?;
         Ok(Virtual {

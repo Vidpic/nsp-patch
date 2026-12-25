@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 - unreleased
+
+- replaced files are left out of the new update, in steps of 8 MB; before, their old
+  contents stayed in it and only took up space
+- such patches need this version to be applied, 0.1 refuses them as damaged
+- `Error::PatchTooNew` for patch files of a later version
+- `Info::dropped`
+
 ## 0.1.0 - 2026-12-24
 
 First release.

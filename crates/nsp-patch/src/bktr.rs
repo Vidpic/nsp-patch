@@ -19,6 +19,15 @@ pub struct Sub {
     pub generation: u32,
 }
 
+/// How much of `dropped`, which is in order, lies before `at`.
+pub fn dropped_before(dropped: &[(u64, u64)], at: u64) -> u64 {
+    dropped
+        .iter()
+        .take_while(|d| d.0 < at)
+        .map(|d| d.1.min(at) - d.0)
+        .sum()
+}
+
 fn buckets(t: &[u8], entry: usize, count: usize) -> Res<(Vec<&[u8]>, u64)> {
     let bad = || Error::Damaged("BKTR table");
     if t.len() < NODE * 2 {

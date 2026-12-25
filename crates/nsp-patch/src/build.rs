@@ -1,17 +1,20 @@
 //! Building patch files.
 //!
 //! The new files go in front of the official romfs image. That moves the image by whole
-//! 8 MB steps, so all of its checksums stay as they are.
+//! 8 MB steps, so all of its checksums stay as they are. For the same reason the replaced
+//! files are left out in such steps: one that no remaining file touches goes, together with
+//! its checksums and the data of the update that only it used.
 use crate::bktr::*;
 use crate::error::*;
 use crate::nca::{hash_blocks, ivfc_upper};
-use crate::patch::{Format, Info};
+use crate::patch::{DROPS, Format, Info};
 use crate::profile::{BLOCK, Profile};
 use crate::romfs::{self, Files};
 use crate::util::*;
 use flate2::{Compression, write::GzEncoder};
 use std::collections::BTreeMap;
 use std::io::{BufWriter, Write};
+use std::ops::Range;
 use std::path::Path;
 
 /// Image data covered by one block of hash level 5.
@@ -52,6 +55,7 @@ struct Section {
     segs: Vec<u8>,
     subs: Vec<u8>,
     header: Vec<u8>,
+    dropped: Vec<(u64, u64)>,
 }
 
 fn bad_profile() -> Error {
@@ -98,6 +102,59 @@ fn moved(old: &[Seg], start: u64, size: u64, to: u64) -> impl Iterator<Item = Se
         })
 }
 
+/// The steps of the official image that stay, as ranges. An incomplete last step always does.
+fn kept_steps(prof: &Profile, new: &BTreeMap<String, Vec<u8>>, size: u64) -> Vec<Range<u64>> {
+    let mut used = vec![false; size.div_ceil(STEP) as usize];
+    if !size.is_multiple_of(STEP) {
+        *used.last_mut().unwrap() = true;
+    }
+    for (p, o, n) in &prof.files {
+        if *n > 0 && !new.contains_key(p) {
+            let at = prof.data_at + o;
+            let last = ((at + n - 1) / STEP).min(used.len() as u64 - 1);
+            for s in at / STEP..=last {
+                used[s as usize] = true;
+            }
+        }
+    }
+    let mut out: Vec<Range<u64>> = Vec::new();
+    for s in (0..used.len()).filter(|s| used[*s]).map(|s| s as u64) {
+        match out.last_mut() {
+            Some(r) if r.end == s => r.end += 1,
+            _ => out.push(s..s + 1),
+        }
+    }
+    out
+}
+
+/// What `segs` no longer uses of the first `keep` bytes of the update, in whole blocks.
+fn unused(segs: &[Seg], end: u64, keep: u64) -> Vec<(u64, u64)> {
+    let ends = segs.iter().skip(1).map(|s| s.virt).chain([end]);
+    let mut used: Vec<(u64, u64)> = segs
+        .iter()
+        .zip(ends)
+        .filter(|(s, _)| s.patch && s.phys < keep)
+        .map(|(s, end)| {
+            (
+                s.phys / BLOCK * BLOCK,
+                align(s.phys + (end - s.virt), BLOCK),
+            )
+        })
+        .collect();
+    used.sort();
+    // the last, partly used block stays with the data that follows
+    used.push((keep / BLOCK * BLOCK, keep));
+    let mut out = Vec::new();
+    let mut at = 0;
+    for (a, b) in used {
+        if a > at {
+            out.push((at, a));
+        }
+        at = at.max(b);
+    }
+    out
+}
+
 fn romfs_section(prof: &Profile, new: &BTreeMap<String, Vec<u8>>) -> Res<Section> {
     let hex = |s: &str| unhex(s).ok_or_else(bad_profile);
     let mut fs = hex(&prof.fs_header)?;
@@ -106,6 +163,15 @@ fn romfs_section(prof: &Profile, new: &BTreeMap<String, Vec<u8>>) -> Res<Section
     }
     let level = |i: usize| (u64_at(&fs, 0x18 + 24 * i), u64_at(&fs, 0x20 + 24 * i));
     let ((old5, size5), (old6, size6)) = (level(4), level(5));
+    let kept = kept_steps(prof, new, size6);
+    let gone = size6.div_ceil(STEP) - kept.iter().map(|r| r.end - r.start).sum::<u64>();
+    // the number of a kept step among the kept ones
+    let step = |s: u64| -> u64 {
+        kept.iter()
+            .take_while(|r| r.start <= s)
+            .map(|r| r.end.min(s) - r.start)
+            .sum()
+    };
 
     // the front part of the image: header, new files, tables
     let mut front = vec![0; DATA as usize];
@@ -126,7 +192,14 @@ fn romfs_section(prof: &Profile, new: &BTreeMap<String, Vec<u8>>) -> Res<Section
     let shift = align(front.len() as u64 + tables, STEP);
     for (p, o, n) in &prof.files {
         if !new.contains_key(p) {
-            listing.insert(p.clone(), (shift + prof.data_at + o - DATA, *n));
+            let at = prof.data_at + o;
+            // an empty file may stand where nothing is left
+            let at = if *n == 0 {
+                DATA
+            } else {
+                shift + step(at / STEP) * STEP + at % STEP
+            };
+            listing.insert(p.clone(), (at - DATA, *n));
         }
     }
     let (head, body) = romfs::tables(&listing, front.len() as u64, DATA);
@@ -137,7 +210,13 @@ fn romfs_section(prof: &Profile, new: &BTreeMap<String, Vec<u8>>) -> Res<Section
     // checksums: new ones for the front, the official ones behind them
     let leaves = hash_blocks(&front);
     let mut l4 = hash_blocks(&leaves);
-    l4.extend(hex(&prof.level4)?);
+    let official = hex(&prof.level4)?;
+    let hashes = official.as_chunks::<32>().0;
+    for r in &kept {
+        // an incomplete last step is not in the list
+        let all = hashes.len() as u64;
+        l4.extend(hashes[r.start.min(all) as usize..r.end.min(all) as usize].as_flattened());
+    }
     let last = hex(&prof.last_leaf)?;
     if !last.is_empty() {
         l4.extend(hash_blocks(&last));
@@ -145,10 +224,10 @@ fn romfs_section(prof: &Profile, new: &BTreeMap<String, Vec<u8>>) -> Res<Section
     let levels = ivfc_upper(l4, 3);
     let mut starts = [0; 6];
     let mut at = 0u64;
-    let sizes = levels
-        .iter()
-        .map(|l| l.len() as u64)
-        .chain([leaves.len() as u64 + size5, shift + size6]);
+    let sizes = levels.iter().map(|l| l.len() as u64).chain([
+        leaves.len() as u64 + size5 - gone * BLOCK,
+        shift + size6 - gone * STEP,
+    ]);
     for (i, n) in sizes.enumerate() {
         put(&mut fs, 0x18 + 24 * i, &at.to_le_bytes());
         put(&mut fs, 0x20 + 24 * i, &n.to_le_bytes());
@@ -181,10 +260,19 @@ fn romfs_section(prof: &Profile, new: &BTreeMap<String, Vec<u8>>) -> Res<Section
     };
     let cut = size6 & !15;
     let mut segs = vec![add(0, &[&levels.concat(), &leaves])];
-    segs.extend(moved(&old, old5, size5, new5 + leaves.len() as u64));
+    for r in &kept {
+        let (at, end) = (r.start * BLOCK, (r.end * BLOCK).min(size5));
+        let to = new5 + leaves.len() as u64 + step(r.start) * BLOCK;
+        segs.extend(moved(&old, old5 + at, end - at, to));
+    }
     segs.push(add(new6, &[&front]));
     drop(front);
-    segs.extend(moved(&old, old6, cut, new6 + shift));
+    for r in &kept {
+        let (at, end) = (r.start * STEP, (r.end * STEP).min(cut));
+        let to = new6 + shift + step(r.start) * STEP;
+        segs.extend(moved(&old, old6 + at, end - at, to));
+    }
+    let (cut, size6) = (cut - gone * STEP, size6 - gone * STEP);
     let mut end = new6 + shift + size6;
     if cut < size6 {
         let mut last = hex(&prof.end)?;
@@ -196,19 +284,26 @@ fn romfs_section(prof: &Profile, new: &BTreeMap<String, Vec<u8>>) -> Res<Section
     if !segs.is_sorted_by(|a, b| a.virt < b.virt) {
         return Err(bad_profile());
     }
+    let dropped = unused(&segs, end, prof.keep);
+    for s in segs.iter_mut().filter(|s| s.patch) {
+        s.phys -= dropped_before(&dropped, s.phys);
+    }
+    let keep = prof.keep - dropped_before(&dropped, prof.keep);
+    // what moves up is encrypted anew, like the new data
+    let renewed = dropped.first().map_or(prof.keep, |d| d.0);
     let generation = prof.generation + 1;
     let mut subs: Vec<Sub> = prof
         .subs
         .iter()
-        .filter(|s| s.0 < prof.keep)
+        .filter(|s| s.0 < renewed)
         .map(|&(offset, generation)| Sub { offset, generation })
         .collect();
     subs.push(Sub {
-        offset: prof.keep,
+        offset: renewed,
         generation,
     });
 
-    let segs_at = prof.keep + data.len() as u64;
+    let segs_at = keep + data.len() as u64;
     let seg_table = write_segs(&segs, end);
     let subs_at = segs_at + seg_table.len() as u64;
     let sub_table = write_subs(&subs, subs_at);
@@ -226,6 +321,7 @@ fn romfs_section(prof: &Profile, new: &BTreeMap<String, Vec<u8>>) -> Res<Section
         segs: seg_table,
         subs: sub_table,
         header: fs,
+        dropped,
     })
 }
 
@@ -278,13 +374,15 @@ impl Format {
             segs: rom.segs.len(),
             subs: rom.subs.len(),
             overlays,
+            dropped: rom.dropped,
         };
         let json = serde_json::to_vec(&info).unwrap();
         let mut f = BufWriter::new(std::fs::File::create(out).map_err(file(out))?);
         let written = (|| {
             f.write_all(&self.magic)?;
             let mut z = GzEncoder::new(&mut f, Compression::default());
-            z.write_all(&(json.len() as u64).to_le_bytes())?;
+            let flag = if info.dropped.is_empty() { 0 } else { DROPS };
+            z.write_all(&(json.len() as u64 + flag).to_le_bytes())?;
             for b in [&json, &rom.data, &rom.segs, &rom.subs] {
                 z.write_all(b)?;
             }
