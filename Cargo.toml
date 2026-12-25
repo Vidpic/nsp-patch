@@ -3,14 +3,14 @@ resolver = "3"
 members = ["crates/nsp-patch", "crates/python"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/Vidpic/nsp-patch"
 rust-version = "1.89"
 
 [workspace.dependencies]
-nsp-patch = { version = "0.1.0", path = "crates/nsp-patch" }
+nsp-patch = { version = "0.2.0", path = "crates/nsp-patch" }
 # The Python binding. abi3, so one wheel serves Python 3.11 and later.
 pyo3 = { version = "=0.30.1", features = ["abi3-py311"] }
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 - unreleased
+## 0.2.0 - 2026-12-25
 
 - replaced files are left out of the new update, in steps of 8 MB; before, their old
   contents stayed in it and only took up space
